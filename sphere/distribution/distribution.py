@@ -18,7 +18,7 @@ import warnings
 
 import numpy as np
 from scipy.integrate import dblquad
-from scipy.optimize import minimize
+from scipy.optimize import brentq, minimize
 from scipy.special import gammaln as LG
 from scipy.special import hyp0f1 as H0F1
 from scipy.special import hyp1f1 as H1F1
@@ -702,52 +702,38 @@ class FB8Distribution:
                          self.kappa * self.Dnu_rho.dot(x)])
 
     def max(self):
-        k, b, m = self.kappa, self.beta, self.eta
-        n1, n2, n3 = self.nu
-        if n1 == 1.:
-            if self.beta == 0.0:
-                x1 = 1
-            else:
-                x1 = self.kappa / (2 * self.beta)
-            x1 = min(x1, 1)
-            x2 = np.sqrt(1 - x1**2)
-            x3 = 0
+        """
+        Returns the (spherical) coordinates of the maximum of the pdf
+
+        >>> for x in [(4304.8, 4304.8, -0.39, 0.74, -0.79), (5, 80, -1, 1.4, -2), (10, 20, 0.5, np.pi / 2, np.pi / 2),
+        ...           (10, 20), (10, 2), (0, 20), (0, 0)]:
+        ...     f = fb8(0.15, 1.89, -1.78, *x)
+        ...     around = f.spherical_coordinates_to_nu(*f.max()) + np.random.default_rng(1).normal(0, 1e-3, (1000, 3))
+        ...     around = np.concatenate([around, np.random.default_rng(1).normal(size=(1000, 3))])
+        ...     around /= np.linalg.norm(around, axis=1)[:, None]
+        ...     assert np.all(f.log_pdf(around) <= f.log_pdf_max() + 1e-9)
+        """
+        # the maximum of g * x - l * x**2 with |x| = 1 is at x = g / (2 * (l - t)) for some t <= min(l)
+        g = self.kappa * np.asarray(self.nu)
+        ls = np.array([0., -self.beta, self.beta * self.eta])
+        lowest = np.argmin(ls)
+        gaps = ls - ls[lowest]
+        used = g != 0
+
+        def excess(d):
+            return 1 - 1 / norm(g[used] / (2 * (gaps[used] + d)))
+
+        x = np.zeros(3)
+        # d = min(l) - t is bracketed by the terms with zero gap, and by all terms with their gaps set to zero
+        lb, ub = norm(g[gaps == 0]) / 2, norm(g) / 2
+        if lb == 0 and (not np.any(used) or excess(0) <= 0):
+            # nothing pulls x along the lowest axis, so its sign is arbitrary
+            x[used] = g[used] / (2 * gaps[used])
+            x[lowest] = np.sqrt(max(0, 1 - np.sum(x**2)))
         else:
-            # FB8
-            # Line search along solution set with BFGS run over x_max
-            ntests = 1001
-
-            def radicalz(z):
-                return (4 * m**2 * z**2 * (z**2 - 1) * b**2 +
-                        4 * m * z * (z**2 - 1) * b * k * n1 +
-                        k**2 * ((z**2 - 1) * n1**2 + z**2 * n3**2))
-
-            curr_max = -np.inf
-            x_max = None
-            for sgn_0 in [-1, 1]:
-                for sgn_1 in [-1, 1]:
-                    x1 = np.linspace(-1, 1, ntests)
-                    x2 = sgn_0 * np.sqrt(-radicalz(x1)) / (2 * m * x1 * b + k * n1)
-                    x3 = sgn_1 * np.sqrt(1 - x1**2 - x2**2)
-
-                    x = np.asarray((x1, x2, x3))
-                    lpdfs = self.log_pdf(np.dot(self.Gamma, x).T, normalize=False)
-                    lpdfs_max = np.nanmax(lpdfs)
-                    if lpdfs_max > curr_max:
-                        x_max = x.T[np.nanargmax(lpdfs)]
-                        curr_max = lpdfs_max
-
-            _x = minimize(lambda x: -k * (
-                n1 * np.cos(x[0]) + n2 * np.sin(x[0]) * np.cos(x[1]) +
-                n3 * np.sin(x[0]) * np.sin(x[1])) -
-                          b * np.sin(x[0])**2 * (np.cos(x[1])**2 - m * np.sin(x[1])**2),
-                          self.gamma1_to_spherical_coordinates(x_max))
-            if not _x.success:
-                warning_message = _x.message
-                warnings.warn(warning_message, RuntimeWarning)
-            x1, x2, x3 = self.spherical_coordinates_to_nu(*_x.x)
-
-        x = np.dot(self.Gamma, np.asarray((x1, x2, x3)))
+            d = lb if excess(lb) <= 0 else brentq(excess, lb, 1.001 * ub, xtol=1e-300, rtol=1e-15, maxiter=1000)
+            x[used] = g[used] / (2 * (gaps[used] + d))
+        x = np.dot(self.Gamma, x / norm(x))
         return FB8Distribution.gamma1_to_spherical_coordinates(x)
 
     def pdf_max(self, normalize=True):
