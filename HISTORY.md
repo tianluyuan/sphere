@@ -1,4 +1,4 @@
-Unreleased
+22 Dec 2026 v1.3.0
 -----------------
 Calculate the normalization with a contour integral, `spa.integrate`, for all FB8 parameters. The previous series lost precision for `eta > 0`, e.g. by 48 in `log_normalize` for `fb8(0, 0, 0, 256, 128, 1, np.pi/2, np.pi/3)`, and overflowed for peaked distributions. It remains available as `FB8Distribution._normalize`, with `a_c6_star` and `a_c8_star`, but is no longer used. Neither are the numerical integration, closed-form FB6 approximation and finite differences that it fell back to.
 
