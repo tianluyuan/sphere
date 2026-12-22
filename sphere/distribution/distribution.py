@@ -679,6 +679,8 @@ class FB8Distribution:
         ...                  np.linspace(0, np.pi/3-1e-3, 3)):
         ...     if check_grad(func, grad, x) > 1:
         ...         print(fb8(0,0,0,*x), check_grad(func, grad, x))
+        >>> # the rho derivative is odd in rho
+        >>> assert np.allclose(grad((20, 5, 0.5, 0.5, 0.3)), grad((20, 5, 0.5, 0.5, -0.3)) * [1, 1, 1, 1, -1])
         """
         k, b, m = self.kappa, self.beta, self.eta
         n1, n2, n3 = self.nu
@@ -732,7 +734,7 @@ class FB8Distribution:
 
             return _Da_k, _Da_b, _Da_m, np.tensordot(self.Dnu_alpha, _Da_nu, 1), np.tensordot(self.Dnu_rho, _Da_nu, 1)
 
-        if (k, b, m, n1, n2) not in cache:
+        if (k, b, m, n1, n2, n3) not in cache:
             snorm = 2 * np.pi / np.exp(self.log_normalize())
             j = 0
             result = np.zeros([5,])
@@ -804,12 +806,12 @@ class FB8Distribution:
                         break
                     prev_abs_sa_ll = curr_abs_sa_ll
 
-            cache[k, b, m, n1, n2] = result
+            cache[k, b, m, n1, n2, n3] = result
 
         if return_num_iterations:
-            return cache[k, b, m, n1, n2], j
+            return cache[k, b, m, n1, n2, n3], j
         else:
-            return cache[k, b, m, n1, n2]
+            return cache[k, b, m, n1, n2, n3]
 
     def max(self):
         k, b, m = self.kappa, self.beta, self.eta
