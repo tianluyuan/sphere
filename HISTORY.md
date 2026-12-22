@@ -19,6 +19,14 @@ Changes in behavior:
 - `normalize` no longer takes `return_num_iterations`. Use `_normalize(return_num_iterations=True)` for the original series.
 - `test_example_normalization` prints `log_normalize` instead of the number of iterations.
 
+28 Jul 2026 v1.2.9
+-----------------
+Code cleanups for ruff 0.16. Log messages now go to the `sphere.distribution.distribution` logger instead of the root logger. Test the example on all platforms, with a slightly looser tolerance, and on Python 3.13.
+
+22 Sep 2025 v1.2.8
+-----------------
+Fix `FB8Distribution.max` for `alpha != 0`, which raised a `TypeError` since v1.2.7, and add tests for it. This also affected `rvs`, `level` and `contour`. Switch to trusted publishing on PyPI.
+
 1 Apr 2025 v1.2.7
 -----------------
 Code cleanups, removing unused imports and switching out pylab import. Specify bare-minimum version requirements for dependencies. Drop Python 3.8.
