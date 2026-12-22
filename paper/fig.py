@@ -141,7 +141,7 @@ def numerical_norm(kappa, beta, eta, alpha, rho):
              linestyle='--',
              color='gray',
              label='Numerical integration')
-    plt.plot(xvals, [spa(fb8(*_[:-2])).log_c3() for _ in args],
+    plt.plot(xvals, [spa(fb8(*_)).log_c3() for _ in args],
              linestyle=':',
              color='gray',
              label='Saddlepoint')
