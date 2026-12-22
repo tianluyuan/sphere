@@ -1174,9 +1174,9 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
 
     def jac(x):
         if np.any(np.isnan(x)):
-            return np.zeros(8)
+            return np.zeros(len(x))
         if x[3] < 0 or x[4] < 0:
-            return np.zeros(8)
+            return np.zeros(len(x))
         return -np.asarray(fb8(*x).grad_log_likelihood(xs)[:len(x)]) / lenxs
 
     # callback for keeping track of the values
@@ -1209,7 +1209,10 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
              "fun": lambda x: x[4]})
     all_values = minimize(minus_log_likelihood,
                           x_start,
+                          jac=jac,
                           method="SLSQP",
+                          # jac has the wrong sign for d/dtheta outside [0, pi]
+                          bounds=[(0, np.pi)] + [(None, None)] * 4,
                           constraints=cons,
                           callback=callback,
                           options={"disp": False, "ftol": 1e-09,
