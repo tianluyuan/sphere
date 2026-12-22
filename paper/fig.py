@@ -111,7 +111,7 @@ def approx_norm(kappa, beta, eta):
     """
     xvals, xlabel, text, textx, args = build_args(kappa, beta, eta)
     plt.figure()
-    plt.plot(xvals, [np.log(fb8(*_).normalize()) for _ in args], label='Series', color='k', linewidth=3.5)
+    plt.plot(xvals, [np.log(2 * np.pi * fb8(*_)._normalize()) for _ in args], label='Series', color='k', linewidth=3.5)
     plt.plot(xvals, [fb8(*_)._approx_log_normalize() for _ in args],
              linestyle='--',
              color='gray',
@@ -135,7 +135,7 @@ def numerical_norm(kappa, beta, eta, alpha, rho):
     """
     xvals, xlabel, text, textx, args = build_args(kappa, beta, eta, alpha, rho)
     plt.figure()
-    plt.plot(xvals, [np.log(fb8(*_).normalize()) for _ in args],
+    plt.plot(xvals, [np.log(2 * np.pi * fb8(*_)._normalize()) for _ in args],
              label='Series', color='k', linewidth=3.5)
     plt.plot(xvals, [np.log(fb8(*_)._nnormalize()) for _ in args],
              linestyle='--',
@@ -171,7 +171,7 @@ def time_norm(kappa, beta, eta, alpha, rho):
         setup = 'from sphere.distribution import fb8'
         for _ in args:
             times_normalize.append(
-                min(timeit.repeat(stmt=('fb8('+','.join(['{}']*8)+')._log_series(cache=dict())').format(*_),
+                min(timeit.repeat(stmt=('fb8('+','.join(['{}']*8)+')._normalize(cache=dict())').format(*_),
                                   setup=setup, repeat=3, number=1)))
             times_nnormalize.append(
                 min(timeit.repeat(stmt=('fb8('+','.join(['{}']*8)+')._nnormalize()').format(*_),
@@ -302,7 +302,7 @@ def time(eta=1, alpha=0, rho=0, step=10):
                      [eta], [alpha], [rho]):
         print(x)
         times_normalize.append(
-            min(timeit.timeit(stmt=('fb8('+','.join(['{}']*8)+')._log_series(dict())').format(*x),
+            min(timeit.timeit(stmt=('fb8('+','.join(['{}']*8)+')._normalize(dict())').format(*x),
                               setup=setup, number=1)))
         times_nnormalize.append(
             min(timeit.timeit(stmt=('fb8('+','.join(['{}']*8)+')._nnormalize()').format(*x),

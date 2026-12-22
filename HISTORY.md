@@ -1,3 +1,18 @@
+Unreleased
+-----------------
+Calculate the normalization with a contour integral, `spa.integrate`, for all FB8 parameters. The previous series lost precision for `eta > 0`, e.g. by 48 in `log_normalize` for `fb8(0, 0, 0, 256, 128, 1, np.pi/2, np.pi/3)`, and overflowed for peaked distributions. It remains available as `FB8Distribution._normalize`, with `a_c6_star` and `a_c8_star`, but is no longer used. Neither are the numerical integration, closed-form FB6 approximation and finite differences that it fell back to.
+
+Gradients are calculated along with the normalization, and are now also used in the FB5 fit. The derivative wrt `rho` no longer has the wrong sign if the gradient at `-rho` was cached.
+
+The FB8 fit in `fb8_mle` tries two more starting points, for ring-like data, and has a tighter tolerance. It less often ends in a poor local optimum, but takes about three times as long as without these changes.
+
+Fix `spa` for FB8, which had a wrong term unless `alpha = 0`, and its use of the removed `np.math`.
+
+Changes in behavior:
+- `normalize` returns `inf` with a `RuntimeWarning` if the result exceeds the largest float, i.e. `log_normalize` above 709. Use `log_normalize` instead.
+- `normalize` no longer takes `return_num_iterations`. Use `_normalize(return_num_iterations=True)` for the original series.
+- `test_example_normalization` prints `log_normalize` instead of the number of iterations.
+
 1 Apr 2025 v1.2.7
 -----------------
 Code cleanups, removing unused imports and switching out pylab import. Specify bare-minimum version requirements for dependencies. Drop Python 3.8.
