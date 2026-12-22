@@ -96,11 +96,11 @@ def build_args(kappa, beta, eta, alpha=0., rho=0.):
         idx = 5
         xlabel = 'eta'
         text = rf'$\kappa={kappa}, \beta={beta}$'
-        textx = 0.5
+        textx = 0.46
     args = []
     for x in xvals:
         arg = [0.,0.,0.,kappa,beta,eta,alpha,rho]
-        arg[idx] = x
+        arg[idx] = float(x)
         args.append(arg)
     return xvals, xlabel, text, textx, args
 
@@ -140,6 +140,7 @@ def numerical_norm(kappa, beta, eta, alpha, rho):
     plt.plot(xvals, [np.log(fb8(*_)._nnormalize()) for _ in args],
              linestyle='--',
              color='gray',
+             linewidth=0.8,
              label='Numerical integration')
     plt.plot(xvals, [spa(fb8(*_)).log_c3() for _ in args],
              linestyle=':',
@@ -170,7 +171,7 @@ def time_norm(kappa, beta, eta, alpha, rho):
         setup = 'from sphere.distribution import fb8'
         for _ in args:
             times_normalize.append(
-                min(timeit.repeat(stmt=('fb8('+','.join(['{}']*8)+')._normalize(cache=dict())').format(*_),
+                min(timeit.repeat(stmt=('fb8('+','.join(['{}']*8)+')._log_series(cache=dict())').format(*_),
                                   setup=setup, repeat=3, number=1)))
             times_nnormalize.append(
                 min(timeit.repeat(stmt=('fb8('+','.join(['{}']*8)+')._nnormalize()').format(*_),
@@ -301,7 +302,7 @@ def time(eta=1, alpha=0, rho=0, step=10):
                      [eta], [alpha], [rho]):
         print(x)
         times_normalize.append(
-            min(timeit.timeit(stmt=('fb8('+','.join(['{}']*8)+')._normalize(dict())').format(*x),
+            min(timeit.timeit(stmt=('fb8('+','.join(['{}']*8)+')._log_series(dict())').format(*x),
                               setup=setup, number=1)))
         times_nnormalize.append(
             min(timeit.timeit(stmt=('fb8('+','.join(['{}']*8)+')._nnormalize()').format(*x),
@@ -335,18 +336,18 @@ def __main__():
     plt.savefig('figs/Fig2_fb8.png')
 
     # approx_c6
-    approx_norm(None, 100., -0.5)
+    approx_norm(None, 100, -0.5)
     plt.savefig('figs/Fig3_approxc6_kappa.pdf')
-    approx_norm(100., None, -0.5)
+    approx_norm(100, None, -0.5)
     plt.savefig('figs/Fig3_approxc6_beta.pdf')
-    approx_norm(100., 100., None)
+    approx_norm(100, 100, None)
     plt.savefig('figs/Fig3_approxc6_eta.pdf')
     # ln_c8
-    numerical_norm(None, 100., -0.5, 0.5, 0.3)
+    numerical_norm(None, 100, -0.5, 0.5, 0.3)
     plt.savefig('figs/Fig3_lnc8_kappa.pdf')
-    numerical_norm(100., None, -0.5, 0.5, 0.3)
+    numerical_norm(100, None, -0.5, 0.5, 0.3)
     plt.savefig('figs/Fig3_lnc8_beta.pdf')
-    numerical_norm(100., 100., None, 0.5, 0.3)
+    numerical_norm(100, 100, None, 0.5, 0.3)
     plt.savefig('figs/Fig3_lnc8_eta.pdf')
     # time_c8
     time_norm(None, 100., -0.5, 0.5, 0.3)
