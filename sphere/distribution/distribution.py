@@ -18,12 +18,13 @@ import warnings
 
 import numpy as np
 from scipy.integrate import dblquad
-from scipy.linalg import eig
-from scipy.optimize import approx_fprime, minimize
+from scipy.optimize import brentq, minimize
 from scipy.special import gammaln as LG
 from scipy.special import hyp0f1 as H0F1
 from scipy.special import hyp1f1 as H1F1
 from scipy.special import hyp2f1 as H2F1
+
+from sphere.distribution.saddle import spa
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,7 @@ def __generate_arbitrary_orthogonal_unit_vector(x):
 
 class FB8Distribution:
     minimum_value_for_kappa = 1E-6
+    max_cache_size = 10000
 
     @staticmethod
     def create_matrix_H(theta, phi):
@@ -442,8 +444,7 @@ class FB8Distribution:
 
     def _nnormalize(self, epsabs=1e-3, epsrel=1e-3):
         """
-        Perform numerical integration with dblquad. This function can be used for testing and
-        exception handling in self.normalize
+        Perform numerical integration with dblquad. This function can be used for testing.
         """
         # numerical integration
         k, b, m = self.kappa, self.beta, self.eta
@@ -457,7 +458,13 @@ class FB8Distribution:
 
     def _normalize(self, cache={}, return_num_iterations=False):  # noqa: B006
         """
-        Returns the normalization constant/(2pi) of the FB8 distribution.
+        Returns the normalization constant/(2pi) of the FB8 distribution, from the original series.
+        Not used by normalize or log_normalize. It overflows for peaked distributions, and loses
+        precision for eta > 0.
+
+        >>> for x in [(10, 5, -0.5, 0, 0), (0, 20, -1, 0, 0), (50, 10, -0.5, 0.5, 0.3), (5, 30, 0, 1.2, 2)]:
+        ...     f = fb8(0, 0, 0, *x)
+        ...     assert np.isclose(2 * np.pi * f._normalize(), f.normalize(), rtol=1e-10, atol=0)
         """
         k, b, m = self.kappa, self.beta, self.eta
         n1, n2, n3 = self.nu
@@ -582,11 +589,22 @@ class FB8Distribution:
         else:
             return cache[k, b, m, n1, n2]
 
-    def normalize(self, return_num_iterations=False):
+    def _integrate(self, cache={}):  # noqa: B006
+        """
+        Returns ln(c8), and the means of x and x**2 along (gamma1, gamma2, gamma3)
+        """
+        key = (self.kappa, self.beta, self.eta, *self.nu)
+        if key not in cache:
+            while len(cache) >= self.max_cache_size:
+                cache.pop(next(iter(cache)))
+            cache[key] = spa(self).integrate()
+        return cache[key]
+
+    def normalize(self):
         """
         Returns the normalization constant of the FB8 distribution.
         The proportional error may be expected not to be greater than
-        1E-11.
+        1E-10. Overflows for ln(c8) > 709, where log_normalize should be used.
 
 
         >>> gamma1 = np.array([1.0, 0.0, 0.0])
@@ -596,17 +614,16 @@ class FB8Distribution:
         >>> bool(np.abs(fb82(gamma1, gamma2, gamma3, tiny, 0.0).normalize() - 4*np.pi) < 4*np.pi*1E-12)
         True
         >>> for kappa in [0.01, 0.1, 0.2, 0.5, 2, 4, 8, 16]:
-        ...     print(np.abs(fb82(gamma1, gamma2, gamma3, kappa, 0.0).normalize() - 4*np.pi*np.sinh(kappa)/kappa) < 1E-15*4*np.pi*np.sinh(kappa)/kappa, end=' ')
+        ...     print(np.abs(fb82(gamma1, gamma2, gamma3, kappa, 0.0).normalize() - 4*np.pi*np.sinh(kappa)/kappa) < 1E-13*4*np.pi*np.sinh(kappa)/kappa, end=' ')
         ...
         True True True True True True True True 
         """
-        if return_num_iterations:
-            res, nit = self._normalize(return_num_iterations=return_num_iterations)
-            return 2 * np.pi * res, nit
-        return 2 * np.pi * self._normalize(return_num_iterations=return_num_iterations)
+        return np.exp(self.log_normalize())
 
     def _approx_log_normalize(self):
         """
+        Closed-form approximation for FB6, diverges near kappa = 2 * beta. Not used by log_normalize.
+
         >>> from itertools import product
         >>> for x in product([0], [0], [0], range(10, 200, 10),
         ...                 range(10, 200, 10),
@@ -616,7 +633,7 @@ class FB8Distribution:
         ...    if np.abs(lnorm-lnormapprox)/lnorm > 0.1:
         ...        print(fb8(*x), lnorm, lnormapprox)
         """
-        # should only reach here if FB6 or BM4-with-eta
+        # only valid for FB6 or BM4-with-eta
         assert self.nu[0] == 1 or self.kappa == 0
         k = self.kappa
         b = self.beta
@@ -641,8 +658,8 @@ class FB8Distribution:
         Returns the logarithm of the normalization constant.
 
 
-        >>> print('Overflow edgecase:', fb8(0.67, 1.02, 0.39, 115.42, 615.17, -0.92, 1.15, 0.49).log_normalize())
-        Overflow edgecase: 710.9592764244503
+        >>> print('Overflow edgecase:', fb8(0.67, 1.02, 0.39, 115.42, 615.17, -0.92, 1.15, 0.49).log_normalize().round(9))
+        Overflow edgecase: 710.959276424
         >>> from itertools import product
         >>> for x in product([0], [0], [0], [0, 2, 32, 128, 256],
         ...                  [0, 2, 32, 128, 256], np.linspace(-1, 1, 5),
@@ -652,18 +669,12 @@ class FB8Distribution:
         ...    lnnorm = np.log(fb8(*x)._nnormalize())
         ...    if np.abs(lnorm-lnnorm)/lnorm > 0.1:
         ...        print(fb8(*x), round(lnorm, 5), round(lnnorm, 5))
-        fb8(0.00, 0.00, 0.00, 256.00, 128.00, 1.00, 1.57, 1.05) 337.92902 289.82614
-        fb8(0.00, 0.00, 0.00, 256.00, 256.00, 1.00, 1.57, 1.05) 466.23216 400.40835
+        >>> print('Peaked FB8:', round(float(fb8(0, 0, 0, 1000, 100, 0.5, 0.5, 0.3).log_normalize()), 6))
+        Peaked FB8: 1018.768817
         """
-        with warnings.catch_warnings():
-            warnings.simplefilter('error')
-            try:
-                return np.log(self._normalize()) + np.log(2 * np.pi)
-            except (OverflowError, RuntimeWarning):
-                logger.warning('Series calculation of normalization failed. Approximating normalization... ' + self.__repr__())
-                return self._approx_log_normalize()
+        return self._integrate()[0]
 
-    def _grad_log_normalize(self, cache={}, return_num_iterations=False):  # noqa: B006
+    def _grad_log_normalize(self):
         """ Derivative of the log-normalization constant wrt k, b, m, alpha, rho
 
 
@@ -677,187 +688,52 @@ class FB8Distribution:
         ...                  [0.0, 16, 32], np.linspace(-0.99, 0.99, 3)+1e-5,
         ...                  np.linspace(0, np.pi-1e-3, 3),
         ...                  np.linspace(0, np.pi/3-1e-3, 3)):
-        ...     if check_grad(func, grad, x) > 1:
+        ...     if check_grad(func, grad, x) > 1e-4:
         ...         print(fb8(0,0,0,*x), check_grad(func, grad, x))
+        >>> # the rho derivative is odd in rho
+        >>> assert np.allclose(grad((20, 5, 0.5, 0.5, 0.3)), grad((20, 5, 0.5, 0.5, -0.3)) * [1, 1, 1, 1, -1])
         """
-        k, b, m = self.kappa, self.beta, self.eta
-        n1, n2, n3 = self.nu
-        alpha, rho = self.alpha, self.rho
-        eps = 1e-6
-        if k == 0.:
-            k = eps
-        if b == 0.:
-            b = eps
-        if m == -1.:
-            m = -1 + eps
-        elif m == 1.:
-            m = 1 - eps
-        if n2 == 0.:
-            n2 = eps
-        if n3 == 0.:
-            n3 = eps
-
-        def grad_a_c6(j, b, k, m):
-            v = j + 0.5
-            h0f1_c6 = H0F1(v + 1, k**2 / 4)
-            h2f1_c6 = H2F1(-j, 0.5, 0.5 - j, -m)
-            v = j + 0.5
-            a_c6_st = self.a_c6_star(j, b, k, m)
-            _Da_b = j / b * a_c6_st * h0f1_c6 * h2f1_c6
-            _Da_k = H0F1(v + 2, k**2 / 4) * k / (2 * (1 + v)) * a_c6_st * h2f1_c6
-            _Da_m = 0.5 * j * H2F1(1 - j, 1.5, 1.5 - j, -m) / (0.5 - j) * a_c6_st * h0f1_c6
-            return _Da_k, _Da_b, _Da_m
-
-        def grad_a_c8(jj, kk, ll, b, k, m, n1, n2, n3):
-            v = jj + ll + kk + 0.5
-            z = k * n1
-            a_c8_st = self.a_c8_star(jj, kk, ll, b, k, m, n1, n2, n3)
-            h0f1_c8 = H0F1(v + 1, z**2 / 4)
-            dh0f1_c8 = H0F1(v + 2, z**2 / 4) / (2 * (v + 1))
-            h2f1_c8 = H2F1(-jj, kk + 0.5, 0.5 - jj - ll, -m)
-            # dh2f1_c8 = np.zeros(h2f1_c8.shape)
-            # dh2f1_c8[:-1,:-1,:-1] = h2f1_c8[1:,1:,1:]
-            # dh2f1_c8[-1,...] = H2F1(1-jj[-1,...], 1.5+kk[-1,...], 1.5-jj[-1,...]-ll[-1,...], -m)
-            # dh2f1_c8[:,-1,:] = H2F1(1-jj[:,-1,:], 1.5+kk[:,-1,:], 1.5-jj[:,-1,:]-ll[:,-1,:], -m)
-            # dh2f1_c8[...,-1] = H2F1(1-jj[...,-1], 1.5+kk[...,-1], 1.5-jj[...,-1]-ll[...,-1], -m)
-            hprd_c8 = h0f1_c8 * h2f1_c8
-
-            _Da_b = jj / b * a_c8_st * hprd_c8
-            _Da_k = (2 / k * (kk + ll) * h0f1_c8 + k * n1**2 * dh0f1_c8) * a_c8_st * h2f1_c8
-            _Da_m = jj * (kk + 0.5) / (0.5 - jj - ll) * H2F1(1 - jj, 1.5 + kk, 1.5 - jj - ll, -m) * a_c8_st * h0f1_c8
-            _Da_n1 = k**2 * n1 * dh0f1_c8 * a_c8_st * h2f1_c8
-            _Da_n2 = 2 * ll / n2 * a_c8_st * hprd_c8
-            _Da_n3 = 2 * kk / n3 * a_c8_st * hprd_c8
-            _Da_nu = np.asarray([_Da_n1, _Da_n2, _Da_n3])
-
-            return _Da_k, _Da_b, _Da_m, np.tensordot(self.Dnu_alpha, _Da_nu, 1), np.tensordot(self.Dnu_rho, _Da_nu, 1)
-
-        if (k, b, m, n1, n2) not in cache:
-            snorm = 2 * np.pi / np.exp(self.log_normalize())
-            j = 0
-            result = np.zeros([5,])
-            # FB6
-            # This is faster than the full FB8 sum
-            if n1 == 1.:
-                prev_abs_a = 0
-                while True:
-                    js = np.arange(j * 100, (j + 1) * 100)
-                    grad_a = np.asarray(grad_a_c6(js, b, k, m))
-                    sa = grad_a.sum(axis=1) * snorm
-                    abs_sa = np.abs(grad_a).sum(axis=1) * snorm
-                    result[:3] += sa
-                    if np.any(np.isnan(result)) or np.any(np.isinf(result)):
-                        logger.warning(
-                            'Series grad(ln(c6)) is nan or infinity, using approx_fprime...' + self.__repr__())
-                        result[:3] = approx_fprime((k, b, m), lambda x: fb8(0, 0, 0, *x).log_normalize(),
-                                                   1.49e-8)
-                        j = -1
-                        break
-                    j += 1
-                    if np.all(abs_sa <= np.abs(result[:3]) * 1E-3) and np.all(abs_sa <= prev_abs_a):
-                        break
-                    prev_abs_a = abs_sa
-            # FB8
-            else:
-                ll = 0
-                prev_abs_sa_ll = 0
-                _l, _k, _j = (14,) * 3
-                _jjs, _kks, _lls = np.mgrid[0:_j, 0:_k, 0:_l]
-                while True:
-                    lls = ll * _l + _lls
-                    curr_abs_sa_ll = 0
-                    kk = 0
-                    prev_abs_sa_kk = 0
-                    while True:
-                        kks = kk * _k + _kks
-                        curr_abs_sa_kk = 0
-                        jj = 0
-                        prev_abs_sa_jj = 0
-                        while True:
-                            jjs = jj * _j + _jjs
-                            grad_a = np.asarray(grad_a_c8(jjs, kks, lls, b, k, m, n1, n2, n3))
-                            sa = grad_a.sum(axis=(1, 2, 3)) * snorm
-                            abs_sa = np.abs(grad_a).sum(axis=(1, 2, 3)) * snorm
-                            if np.any(np.isnan(sa)):
-                                logger.warning(
-                                    'Series grad(ln(c_8)) is nan, using approx_fprime...' + self.__repr__())
-                                result = approx_fprime((k, b, m, alpha, rho), lambda x: fb8(0, 0, 0, *x).log_normalize(),
-                                                       1.49e-8)
-                                j = -1
-                                break
-                            curr_abs_sa_kk += abs_sa
-                            curr_abs_sa_ll += abs_sa
-                            result += sa
-                            j += 1
-                            jj += 1
-                            if np.all(abs_sa <= np.abs(result) * 1E-3) and np.all(abs_sa <= prev_abs_sa_jj):
-                                break
-                            prev_abs_sa_jj = abs_sa
-                        kk += 1
-                        if (j == -1) or (np.all(curr_abs_sa_kk <= np.abs(result) * 1E-3) and
-                                         np.all(curr_abs_sa_kk <= prev_abs_sa_kk)):
-                            break
-                        prev_abs_sa_kk = curr_abs_sa_kk
-                    ll += 1
-                    if (j == -1) or (np.all(curr_abs_sa_ll <= np.abs(result) * 1E-3) and
-                                     np.all(curr_abs_sa_ll <= prev_abs_sa_ll)):
-                        break
-                    prev_abs_sa_ll = curr_abs_sa_ll
-
-            cache[k, b, m, n1, n2] = result
-
-        if return_num_iterations:
-            return cache[k, b, m, n1, n2], j
-        else:
-            return cache[k, b, m, n1, n2]
+        # ln(c8) is the cumulant generating function of x and x**2
+        _, x, x2 = self._integrate()
+        return np.array([self.nu.dot(x),
+                         x2[1] - self.eta * x2[2],
+                         -self.beta * x2[2],
+                         self.kappa * self.Dnu_alpha.dot(x),
+                         self.kappa * self.Dnu_rho.dot(x)])
 
     def max(self):
-        k, b, m = self.kappa, self.beta, self.eta
-        n1, n2, n3 = self.nu
-        if n1 == 1.:
-            if self.beta == 0.0:
-                x1 = 1
-            else:
-                x1 = self.kappa / (2 * self.beta)
-            x1 = min(x1, 1)
-            x2 = np.sqrt(1 - x1**2)
-            x3 = 0
+        """
+        Returns the (spherical) coordinates of the maximum of the pdf
+
+        >>> for x in [(4304.8, 4304.8, -0.39, 0.74, -0.79), (5, 80, -1, 1.4, -2), (10, 20, 0.5, np.pi / 2, np.pi / 2),
+        ...           (10, 20), (10, 2), (0, 20), (0, 0)]:
+        ...     f = fb8(0.15, 1.89, -1.78, *x)
+        ...     around = f.spherical_coordinates_to_nu(*f.max()) + np.random.default_rng(1).normal(0, 1e-3, (1000, 3))
+        ...     around = np.concatenate([around, np.random.default_rng(1).normal(size=(1000, 3))])
+        ...     around /= np.linalg.norm(around, axis=1)[:, None]
+        ...     assert np.all(f.log_pdf(around) <= f.log_pdf_max() + 1e-9)
+        """
+        # the maximum of g * x - l * x**2 with |x| = 1 is at x = g / (2 * (l - t)) for some t <= min(l)
+        g = self.kappa * np.asarray(self.nu)
+        ls = np.array([0., -self.beta, self.beta * self.eta])
+        lowest = np.argmin(ls)
+        gaps = ls - ls[lowest]
+        used = g != 0
+
+        def excess(d):
+            return 1 - 1 / norm(g[used] / (2 * (gaps[used] + d)))
+
+        x = np.zeros(3)
+        # d = min(l) - t is bracketed by the terms with zero gap, and by all terms with their gaps set to zero
+        lb, ub = norm(g[gaps == 0]) / 2, norm(g) / 2
+        if lb == 0 and (not np.any(used) or excess(0) <= 0):
+            # nothing pulls x along the lowest axis, so its sign is arbitrary
+            x[used] = g[used] / (2 * gaps[used])
+            x[lowest] = np.sqrt(max(0, 1 - np.sum(x**2)))
         else:
-            # FB8
-            # Line search along solution set with BFGS run over x_max
-            ntests = 1001
-
-            def radicalz(z):
-                return (4 * m**2 * z**2 * (z**2 - 1) * b**2 +
-                        4 * m * z * (z**2 - 1) * b * k * n1 +
-                        k**2 * ((z**2 - 1) * n1**2 + z**2 * n3**2))
-
-            curr_max = -np.inf
-            x_max = None
-            for sgn_0 in [-1, 1]:
-                for sgn_1 in [-1, 1]:
-                    x1 = np.linspace(-1, 1, ntests)
-                    x2 = sgn_0 * np.sqrt(-radicalz(x1)) / (2 * m * x1 * b + k * n1)
-                    x3 = sgn_1 * np.sqrt(1 - x1**2 - x2**2)
-
-                    x = np.asarray((x1, x2, x3))
-                    lpdfs = self.log_pdf(np.dot(self.Gamma, x).T, normalize=False)
-                    lpdfs_max = np.nanmax(lpdfs)
-                    if lpdfs_max > curr_max:
-                        x_max = x.T[np.nanargmax(lpdfs)]
-                        curr_max = lpdfs_max
-
-            _x = minimize(lambda x: -k * (
-                n1 * np.cos(x[0]) + n2 * np.sin(x[0]) * np.cos(x[1]) +
-                n3 * np.sin(x[0]) * np.sin(x[1])) -
-                          b * np.sin(x[0])**2 * (np.cos(x[1])**2 - m * np.sin(x[1])**2),
-                          self.gamma1_to_spherical_coordinates(x_max))
-            if not _x.success:
-                warning_message = _x.message
-                warnings.warn(warning_message, RuntimeWarning)
-            x1, x2, x3 = self.spherical_coordinates_to_nu(*_x.x)
-
-        x = np.dot(self.Gamma, np.asarray((x1, x2, x3)))
+            d = lb if excess(lb) <= 0 else brentq(excess, lb, 1.001 * ub, xtol=1e-300, rtol=1e-15, maxiter=1000)
+            x[used] = g[used] / (2 * (gaps[used] + d))
+        x = np.dot(self.Gamma, x / norm(x))
         return FB8Distribution.gamma1_to_spherical_coordinates(x)
 
     def pdf_max(self, normalize=True):
@@ -1080,7 +956,14 @@ class FB8Distribution:
 
 
 def kent_me(xs):
-    """Generates and returns a FB8Distribution based on a FB5 (Kent) moment estimation."""
+    """
+    Generates and returns a FB8Distribution based on a FB5 (Kent) moment estimation.
+
+    >>> # equal spread in all directions
+    >>> phis = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    >>> k = kent_me(FB8Distribution.spherical_coordinates_to_nu(np.full(40, 0.5), phis))
+    >>> assert np.allclose(k.gamma1, [1, 0, 0]) and np.isclose(k.beta, 0)
+    """
     lenxs = len(xs)
     xbar = np.average(xs, 0)  # average direction of samples from origin
     # dispersion (or covariance) matrix around origin
@@ -1093,13 +976,11 @@ def kent_me(xs):
     Ht = FB8Distribution.create_matrix_Ht(theta, phi)
     B = MMul(Ht, MMul(S, H))
 
-    eigvals, eigvects = eig(B[1:, 1:])
-    eigvals = np.real(eigvals)
-    if eigvals[0] < eigvals[1]:
-        eigvals[0], eigvals[1] = eigvals[1], eigvals[0]
-        eigvects = eigvects[:, ::-1]
+    # eigh keeps the axes perpendicular if the eigenvalues, in ascending order, are equal
+    _, eigvects = np.linalg.eigh(B[1:, 1:])
     K = np.diag([1.0, 1.0, 1.0])
-    K[1:, 1:] = eigvects
+    # the sign is arbitrary, and chosen to keep psi the same as with scipy.linalg.eig
+    K[1:, 1:] = -eigvects[:, ::-1]
 
     G = MMul(H, K)
     Gt = np.swapaxes(G, -2, -1)
@@ -1159,6 +1040,13 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
       - if return_intermediate_values is specified then
       a tuple is returned with the FB8Distribution argument as the first element
       and containing the extra requested values in the rest of the elements.
+
+    >>> # an arc, a narrow crescent and an ellipse
+    >>> for x in [(1.3, 1, -1, 5, 80, -0.9, 1.4, -2), (0.9, -0.4, -0.5, 50, 1000, -0.7, 0.1, -1.4), (1, 2, 0.5, 50, 15)]:
+    ...     truth = fb8(*x)
+    ...     xs = truth.rvs(1000, 2)
+    ...     fit5, fit8 = fb8_mle(xs, fb5_only=True), fb8_mle(xs)
+    ...     assert fit8.log_likelihood(xs) >= max(truth.log_likelihood(xs), fit5.log_likelihood(xs))
     """
     lenxs = len(xs)
     # method that generates the minus L to be minimized
@@ -1174,10 +1062,25 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
 
     def jac(x):
         if np.any(np.isnan(x)):
-            return np.zeros(8)
+            return np.zeros(len(x))
         if x[3] < 0 or x[4] < 0:
-            return np.zeros(8)
+            return np.zeros(len(x))
         return -np.asarray(fb8(*x).grad_log_likelihood(xs)[:len(x)]) / lenxs
+
+    def _minimize(x_start, bounds, **kwargs):
+        # kappa, beta in units of their starting values, since they hardly move if much larger than the angles
+        scale = np.ones(len(x_start))
+        scale[3:5] = np.maximum(x_start[3:5], 1.)
+        res = minimize(lambda x: minus_log_likelihood(x * scale),
+                       x_start / scale,
+                       jac=lambda x: jac(x * scale) * scale,
+                       method="L-BFGS-B",
+                       # those of kappa, beta are 0 or None and do not need scaling
+                       bounds=bounds,
+                       callback=lambda x: callback(x * scale),
+                       **kwargs)
+        res.x = res.x * scale
+        return res
 
     # callback for keeping track of the values
     intermediate_values = []
@@ -1201,15 +1104,15 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     # constrain kappa, beta >= 0 and 2*beta <= kappa for FB5 (Kent 1982)
     if verbose:
         __fb8_mle_output1(fb8(*x_start), callback)
+    # kappa, beta >= 0 are bounds since SLSQP can slightly violate constraints
     cons = ({"type": "ineq",
-             "fun": lambda x: x[3] - 2 * x[4]},
-            {"type": "ineq",
-             "fun": lambda x: x[3]},
-            {"type": "ineq",
-             "fun": lambda x: x[4]})
+             "fun": lambda x: x[3] - 2 * x[4]},)
     all_values = minimize(minus_log_likelihood,
                           x_start,
+                          jac=jac,
                           method="SLSQP",
+                          # jac has the wrong sign for d/dtheta outside [0, pi]
+                          bounds=[(0, np.pi), (None, None), (None, None), (0, None), (0, None)],
                           constraints=cons,
                           callback=callback,
                           options={"disp": False, "ftol": 1e-09,
@@ -1231,12 +1134,7 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
         #         #  "fun": lambda x: -x[3] + 2 * x[4]})
         lb = [0., -np.pi, -np.pi, 0, 0, -1, 0.01, -np.pi]
         ub = [np.pi, np.pi, np.pi, None, None, 1, np.pi, np.pi]
-        _y = minimize(minus_log_likelihood,
-                      y_start,
-                      jac=jac,
-                      method="L-BFGS-B",
-                      bounds=list(zip(lb[:6], ub[:6])),
-                      callback=callback)
+        _y = _minimize(y_start, list(zip(lb[:6], ub[:6])))
 
         # Choose better of FB5 vs FB6 as another seed for FB8
         # Last three parameters determine if FB5, FB6, or FB8
@@ -1246,6 +1144,18 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
             z_starts.append(np.concatenate((_y.x, [0.2, 0.])))
         else:
             z_starts.append(np.concatenate((all_values.x, [0.9, 0.2, 0.])))
+
+        # for ring-like data gamma1 is the axis of the ring, along which the data vary the least
+        variances, axes = np.linalg.eigh(np.dot(np.transpose(xs), xs) / lenxs)
+        axis = axes[:, 0]
+        # direction of the mean within the plane of the ring, arbitrary if the mean is along the axis
+        angle = np.arctan2(np.dot(k_me.gamma1, axes[:, 2]), np.dot(k_me.gamma1, axes[:, 1]))
+        gamma2 = np.cos(angle) * axes[:, 1] + np.sin(angle) * axes[:, 2]
+        k_start = max(kappa / 2, 1.)
+        # the variance along the axis of a narrow ring is 1 / (2 * beta)
+        for gamma1, b_start in ((axis, 0.5 / max(variances[0], 1e-9)), (-axis, k_start)):
+            angles = FB8Distribution.gammas_to_spherical_coordinates(gamma1, gamma2)
+            z_starts.append(np.array([*angles, k_start, b_start, -0.9, 1., 0.]))
 
         for z_start in z_starts:
             if verbose:
@@ -1259,13 +1169,7 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
             #                       callback=callback,
             #                       options={"disp": False,
             #                                "maxiter": 100})).lowest_optimization_result
-            _z = minimize(minus_log_likelihood,
-                          z_start,
-                          jac=jac,
-                          method="L-BFGS-B",
-                          bounds=list(zip(lb, ub)),
-                          callback=callback,
-                          options={'ftol': 1e-8, 'gtol': 1e-4})
+            _z = _minimize(z_start, list(zip(lb, ub)), options={'ftol': 1e-10, 'gtol': 1e-6})
             if _z.success and _z.fun < all_values.fun:
                 all_values = _z
     if not all_values.success:
@@ -1291,35 +1195,33 @@ if __name__ == "__main__":
 Calculating the matrix M_ij of values that can be calculated: kappa=100.0*i+1, beta=100.0*j+1
 with eta=1.0, alpha=0.0, rho=0.0
 Calculating normalization factor for combinations of kappa and beta:
-Iterations necessary to calculate normalize(kappa, beta):
-  2   3   5   6   7   8   9  10   x   x
-  2   3   4   6   7   8   9  10   x   x
-  2   3   4   6   7   8   9   x   x   x
-  2   2   4   5   7   8   9   x   x   x
-  2   2   3   5   6   7   9   x   x   x
-  2   2   2   4   6   7   8   x   x   x
-  2   2   2   3   5   7   x   x   x   x
-  2   2   2   3   4   x   x   x   x   x
-  x   x   x   x   x   x   x   x   x   x
-  x   x   x   x   x   x   x   x   x   x
+log_normalize(kappa, beta):
+   2.8   97.9  197.2  296.8  396.5  496.3  596.1  695.9  795.8  895.7
+  98.2  123.3  209.9  305.3  402.9  501.4  600.3  699.6  799.0  898.5
+ 197.5  198.7  247.6  330.4  421.7  516.5  612.9  710.4  808.4  906.9
+ 297.1  297.4  310.3  372.2  453.1  541.5  633.8  728.3  824.1  920.8
+ 396.8  397.0  398.2  430.6  496.9  576.6  663.0  753.3  846.0  940.3
+ 496.6  496.7  497.1  505.9  553.2  621.7  700.6  785.5  874.2  965.4
+ 596.4  596.5  596.7  597.9  622.1  676.7  746.5  824.9  908.6  996.0
+ 696.3  696.3  696.5  696.9  703.6  741.8  800.7  871.3  949.3 1032.1
+ 796.2  796.2  796.3  796.6  797.7  817.0  863.3  925.0  996.2 1073.8
+ 896.0  896.1  896.1  896.3  896.8  902.2  934.2  985.7 1049.4 1121.1
 
->>> logging.getLogger().setLevel('ERROR')
 >>> test_example_normalization(gridsize=10,alpha=0.5)
 Calculating the matrix M_ij of values that can be calculated: kappa=100.0*i+1, beta=100.0*j+1
 with eta=1.0, alpha=0.5, rho=0.0
 Calculating normalization factor for combinations of kappa and beta:
-Iterations necessary to calculate normalize(kappa, beta):
-  6   7   9   9  11  15  18  22   x   x
- 11  12  15  21  24  31  34   x   x   x
-  7  15  21  24  29  33  38   x   x   x
-  9  44  21  26  31  39   x   x   x   x
- 10  15  23  29  34   x   x   x   x   x
- 13  15  26  31   x   x   x   x   x   x
-  5  15  27   x   x   x   x   x   x   x
-  6   x   x   x   x   x   x   x   x   x
-  x   x   x   x   x   x   x   x   x   x
-  x   x   x   x   x   x   x   x   x   x
->>> logging.getLogger().setLevel('WARNING')
+log_normalize(kappa, beta):
+   2.8   98.0  197.3  296.9  396.6  496.4  596.2  696.1  795.9  895.8
+  98.4  161.1  253.6  350.5  448.8  547.7  646.9  746.4  845.9  945.5
+ 197.8  243.9  323.8  414.6  509.4  606.0  703.7  801.9  900.6  999.5
+ 297.4  335.6  403.4  486.7  576.8  670.2  765.5  862.0  959.3 1057.2
+ 397.1  431.1  489.6  565.2  649.8  739.4  831.9  926.2 1021.8 1118.2
+ 496.9  528.4  580.0  648.5  727.6  813.0  902.2  994.0 1087.6 1182.4
+ 596.7  626.6  673.1  735.5  809.3  890.3  976.2 1065.2 1156.5 1249.4
+ 696.5  725.3  768.2  825.4  894.1  970.9 1053.2 1139.4 1228.3 1319.2
+ 796.4  824.4  864.4  917.4  981.6 1054.3 1133.1 1216.3 1302.6 1391.4
+ 896.3  923.7  961.5 1011.0 1071.2 1140.0 1215.4 1295.5 1379.3 1465.9
 
 A test to ensure that the vectors gamma1 ... gamma3 are orthonormal
 >>> ks = [

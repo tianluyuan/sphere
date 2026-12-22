@@ -23,8 +23,7 @@ def test_example_normalization(showplots=False, verbose=False, gridsize=100, pri
     print(f"with eta={eta:.1f}, alpha={alpha:.1f}, rho={rho:.1f}")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        c_grid = np.zeros((gridsize, gridsize)) - 1.0
-        cnum_grid = np.zeros((gridsize, gridsize), dtype=np.int32) - 1
+        c_grid = np.zeros((gridsize, gridsize))
         print("Calculating normalization factor for combinations of kappa and beta:", end='')
         for i in range(gridsize):
             if verbose:
@@ -33,39 +32,24 @@ def test_example_normalization(showplots=False, verbose=False, gridsize=100, pri
             for j in range(gridsize):
                 beta = scale * j + 1.0
                 f = sphere.distribution.fb8(0.0, 0.0, 0.0, kappa, beta, eta, alpha, rho)
-                try:
-                    c, cnum = f.normalize(return_num_iterations=True)
-                    c_grid[i, j] = np.log(c)
-                    cnum_grid[i, j] = cnum
-                except (OverflowError, RuntimeWarning):
-                    pass
+                c_grid[i, j] = f.log_normalize()
         if showplots:
             from matplotlib.pyplot import figure
             from matplotlib.ticker import FuncFormatter
-            for name, grid in zip(
-                [
-                    r"$\mathrm{Calculated\ values\ of\ }c(\kappa,\beta)$",
-                    r"$\mathrm{Iterations\ necessary\ to\ calculate\ }c(\kappa,\beta)$",
-                ],
-                [c_grid, cnum_grid]
-            ):
-                f = figure()
-                ax = f.add_subplot(111)
-                cb = ax.imshow(grid, interpolation="nearest")
-                f.colorbar(cb)
-                ax.set_title(name + r" $(-1=\mathrm{overflow}$)")
-                ax.xaxis.set_major_formatter(FuncFormatter(lambda tv, tp: str(int(tv * scale + 1))))
-                ax.yaxis.set_major_formatter(FuncFormatter(lambda tv, tp: str(int(tv * scale + 1))))
-                ax.set_ylabel(r"$\kappa$")
-                ax.set_xlabel(r"$\beta$")
+            f = figure()
+            ax = f.add_subplot(111)
+            cb = ax.imshow(c_grid, interpolation="nearest")
+            f.colorbar(cb)
+            ax.set_title(r"$\ln c(\kappa,\beta)$")
+            ax.xaxis.set_major_formatter(FuncFormatter(lambda tv, tp: str(int(tv * scale + 1))))
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda tv, tp: str(int(tv * scale + 1))))
+            ax.set_ylabel(r"$\kappa$")
+            ax.set_xlabel(r"$\beta$")
     print()
     if print_grid:
-        for message, grid in [
-            ("Iterations necessary to calculate normalize(kappa, beta):", cnum_grid),
-        ]:
-            print(message)
-            for i, line in enumerate(grid):
-                print(" ".join(['  x' if n == -1 else f'{n:3d}' for n in line]))
+        print("log_normalize(kappa, beta):")
+        for line in c_grid:
+            print(" ".join([f'{c:6.1f}' for c in line]))
 
 
 def test_example_mle(showplots=False, verbose=False, seed=3):
