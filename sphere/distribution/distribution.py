@@ -1067,6 +1067,21 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
             return np.zeros(len(x))
         return -np.asarray(fb8(*x).grad_log_likelihood(xs)[:len(x)]) / lenxs
 
+    def _minimize(x_start, bounds, **kwargs):
+        # kappa, beta in units of their starting values, since they hardly move if much larger than the angles
+        scale = np.ones(len(x_start))
+        scale[3:5] = np.maximum(x_start[3:5], 1.)
+        res = minimize(lambda x: minus_log_likelihood(x * scale),
+                       x_start / scale,
+                       jac=lambda x: jac(x * scale) * scale,
+                       method="L-BFGS-B",
+                       # those of kappa, beta are 0 or None and do not need scaling
+                       bounds=bounds,
+                       callback=lambda x: callback(x * scale),
+                       **kwargs)
+        res.x = res.x * scale
+        return res
+
     # callback for keeping track of the values
     intermediate_values = []
     def callback(x):
@@ -1119,12 +1134,7 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
         #         #  "fun": lambda x: -x[3] + 2 * x[4]})
         lb = [0., -np.pi, -np.pi, 0, 0, -1, 0.01, -np.pi]
         ub = [np.pi, np.pi, np.pi, None, None, 1, np.pi, np.pi]
-        _y = minimize(minus_log_likelihood,
-                      y_start,
-                      jac=jac,
-                      method="L-BFGS-B",
-                      bounds=list(zip(lb[:6], ub[:6])),
-                      callback=callback)
+        _y = _minimize(y_start, list(zip(lb[:6], ub[:6])))
 
         # Choose better of FB5 vs FB6 as another seed for FB8
         # Last three parameters determine if FB5, FB6, or FB8
@@ -1159,13 +1169,7 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
             #                       callback=callback,
             #                       options={"disp": False,
             #                                "maxiter": 100})).lowest_optimization_result
-            _z = minimize(minus_log_likelihood,
-                          z_start,
-                          jac=jac,
-                          method="L-BFGS-B",
-                          bounds=list(zip(lb, ub)),
-                          callback=callback,
-                          options={'ftol': 1e-10, 'gtol': 1e-6})
+            _z = _minimize(z_start, list(zip(lb, ub)), options={'ftol': 1e-10, 'gtol': 1e-6})
             if _z.success and _z.fun < all_values.fun:
                 all_values = _z
     if not all_values.success:

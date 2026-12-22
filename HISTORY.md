@@ -6,6 +6,8 @@ Gradients are calculated along with the normalization, and are now also used in 
 
 The FB8 fit in `fb8_mle` tries two more starting points, for ring-like data, and has a tighter tolerance. It less often ends in a poor local optimum, but takes about three times as long as without these changes.
 
+The FB6 and FB8 fits scale `kappa` and `beta` by their starting values. Previously they often did not move from these for peaked distributions.
+
 Fix an `AssertionError` in `kent_me` and `fb8_mle` for data that are spread equally in all directions around the mean, e.g. evenly spaced points on a circle.
 
 Calculate `FB8Distribution.max` with a root search instead of a grid scan and minimization. It is more precise, faster, and no longer gives warnings for peaked distributions. This also speeds up `rvs`, `level` and `contour`.
