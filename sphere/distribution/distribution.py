@@ -18,7 +18,6 @@ import warnings
 
 import numpy as np
 from scipy.integrate import dblquad
-from scipy.linalg import eig
 from scipy.optimize import minimize
 from scipy.special import gammaln as LG
 from scipy.special import hyp0f1 as H0F1
@@ -971,7 +970,14 @@ class FB8Distribution:
 
 
 def kent_me(xs):
-    """Generates and returns a FB8Distribution based on a FB5 (Kent) moment estimation."""
+    """
+    Generates and returns a FB8Distribution based on a FB5 (Kent) moment estimation.
+
+    >>> # equal spread in all directions
+    >>> phis = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    >>> k = kent_me(FB8Distribution.spherical_coordinates_to_nu(np.full(40, 0.5), phis))
+    >>> assert np.allclose(k.gamma1, [1, 0, 0]) and np.isclose(k.beta, 0)
+    """
     lenxs = len(xs)
     xbar = np.average(xs, 0)  # average direction of samples from origin
     # dispersion (or covariance) matrix around origin
@@ -984,13 +990,11 @@ def kent_me(xs):
     Ht = FB8Distribution.create_matrix_Ht(theta, phi)
     B = MMul(Ht, MMul(S, H))
 
-    eigvals, eigvects = eig(B[1:, 1:])
-    eigvals = np.real(eigvals)
-    if eigvals[0] < eigvals[1]:
-        eigvals[0], eigvals[1] = eigvals[1], eigvals[0]
-        eigvects = eigvects[:, ::-1]
+    # eigh keeps the axes perpendicular if the eigenvalues, in ascending order, are equal
+    _, eigvects = np.linalg.eigh(B[1:, 1:])
     K = np.diag([1.0, 1.0, 1.0])
-    K[1:, 1:] = eigvects
+    # the sign is arbitrary, and chosen to keep psi the same as with scipy.linalg.eig
+    K[1:, 1:] = -eigvects[:, ::-1]
 
     G = MMul(H, K)
     Gt = np.swapaxes(G, -2, -1)

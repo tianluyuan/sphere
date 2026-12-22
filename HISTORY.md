@@ -6,6 +6,8 @@ Gradients are calculated along with the normalization, and are now also used in 
 
 The FB8 fit in `fb8_mle` tries two more starting points, for ring-like data, and has a tighter tolerance. It less often ends in a poor local optimum, but takes about three times as long as without these changes.
 
+Fix an `AssertionError` in `kent_me` and `fb8_mle` for data that are spread equally in all directions around the mean, e.g. evenly spaced points on a circle.
+
 Fix `spa` for FB8, which had a wrong term unless `alpha = 0`, and its use of the removed `np.math`.
 
 Changes in behavior:
