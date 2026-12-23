@@ -264,7 +264,7 @@ class FB8Distribution:
             + LG(j + 0.5) - LG(j + 1) - LG(v + 1))
 
     @staticmethod
-    def a_c8_star(jj, kk, ll, b, k, m, n1, n2, n3):
+    def a_c8_star(jj, kk, ll, b, k, m, n1, n2, n3, ln_scale=0.):
         assert k > 0
         v = jj + ll + kk + 0.5
         with warnings.catch_warnings():
@@ -284,7 +284,7 @@ class FB8Distribution:
                       np.log(k) * 2 * (ll + kk) -
                       LG(2 * ll + 1) - LG(2 * kk + 1) - LG(jj + 1) +
                       LG(jj + ll + 0.5) + LG(kk + 0.5) - LG(v + 1) -
-                      0.5 * np.log(np.pi))
+                      0.5 * np.log(np.pi) + ln_scale)
 
     def __init__(self, gamma1, gamma2, gamma3, kappa, beta, eta=1., nu=None):
         assert not kappa < 0.
@@ -459,10 +459,15 @@ class FB8Distribution:
     def _normalize(self, cache={}, return_num_iterations=False):  # noqa: B006
         """
         Returns the normalization constant/(2pi) of the FB8 distribution, from the original series.
-        Not used by normalize or log_normalize. It overflows for peaked distributions, and loses
-        precision for eta > 0.
+        Not used by normalize or log_normalize. It overflows for peaked distributions.
 
-        >>> for x in [(10, 5, -0.5, 0, 0), (0, 20, -1, 0, 0), (50, 10, -0.5, 0.5, 0.3), (5, 30, 0, 1.2, 2)]:
+        >>> for x in [
+        ...     (10, 5, -0.5, 0, 0),
+        ...     (0, 20, -1, 0, 0),
+        ...     (50, 10, -0.5, 0.5, 0.3),
+        ...     (5, 30, 0, 1.2, 2),
+        ...     (200, 200, 1, np.pi/2, np.pi/3),
+        ... ]:
         ...     f = fb8(0, 0, 0, *x)
         ...     assert np.isclose(2 * np.pi * f._normalize(), f.normalize(), rtol=1e-10, atol=0)
         """
@@ -474,10 +479,10 @@ class FB8Distribution:
             v = j + 0.5
             return self.a_c6_star(j, b, k, m) * H0F1(v + 1, k**2 / 4) * H2F1(-j, 0.5, 0.5 - j, -m)
 
-        def a_c8(jj, kk, ll, b, k, m, n1, n2, n3):
+        def a_c8(jj, kk, ll, b, k, m, n1, n2, n3, ln_scale):
             v = jj + ll + kk + 0.5
             z = k * n1
-            return (self.a_c8_star(jj, kk, ll, b, k, m, n1, n2, n3) *
+            return (self.a_c8_star(jj, kk, ll, b, k, m, n1, n2, n3, ln_scale) *
                     H0F1(v + 1, z**2 / 4) * H2F1(-jj, kk + 0.5, 0.5 - jj - ll, -m))
 
         def push_coord(val, coord):
@@ -520,6 +525,10 @@ class FB8Distribution:
                         prev_abs_a = abs_sa
             # FB8
             else:
+                args = (b, k, m, n1, n2, n3, 0.)
+                if m > 0.:
+                    # x3^2 = 1 - x1^2 - x2^2 and swapping x1, x3 avoids terms of alternating sign
+                    args = (b * (1 + m), k, -m / (1 + m), n3, n2, n1, -b * m)
                 try:
                     approx_argmax = (0, 0, 0)
                     edge = 0
@@ -531,7 +540,7 @@ class FB8Distribution:
                                                  0:edge + 1:step,
                                                  0:edge + 1:step]
 
-                        a = a_c8(tjs, tks, tls, b, k, m, n1, n2, n3)
+                        a = a_c8(tjs, tks, tls, *args)
                         approx_argmax = np.asarray(
                             np.unravel_index(np.nanargmax(np.abs(a)),
                                              a.shape)) * step
@@ -544,7 +553,7 @@ class FB8Distribution:
                             max(0, amj - step):amj + step,
                             max(0, amk - step):amk + step,
                             max(0, aml - step):aml + step]
-                        a = a_c8(jjs, kks, lls, b, k, m, n1, n2, n3)
+                        a = a_c8(jjs, kks, lls, *args)
                         evens = jjs % 2 == 0
                         if np.any(a[evens] < 0):
                             logger.info('a < 0 for even j, masking. This is due to an inaccuracy in H2F1.')
