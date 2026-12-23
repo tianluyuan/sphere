@@ -1,6 +1,6 @@
-Unreleased
+23 Dec 2026 v1.3.1
 -----------------
-Fix the loss of precision of the original series, `FB8Distribution._normalize`, for FB8 with `eta > 0`. Its terms alternated in sign, which is avoided by substituting `x3**2 = 1 - x1**2 - x2**2` and swapping `x1` and `x3`. This does not affect `normalize` or `log_normalize`, which use the contour integral.
+Fix a loss of precision of the original series, `FB8Distribution._normalize`, for certain parameter regions with `eta > 0`. The alternating series can be avoided by substituting `x3**2 = 1 - x1**2 - x2**2` and swapping `x1` and `x3`. This does not affect `normalize` or `log_normalize`, which now use the contour integral.
 
 22 Dec 2026 v1.3.0
 -----------------
