@@ -1173,15 +1173,6 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
         for z_start in z_starts:
             if verbose:
                 __fb8_mle_output1(fb8(*z_start), callback)
-            # _z = basinhopping(minus_log_likelihood,
-            #                   z_start,
-            #                   niter=10,
-            #                   niter_success=3,
-            #                   minimizer_kwargs= dict(
-            #                       method="L-BFGS-B",
-            #                       callback=callback,
-            #                       options={"disp": False,
-            #                                "maxiter": 100})).lowest_optimization_result
             _z = _minimize(z_start, list(zip(lb, ub)), options={'ftol': 1e-10, 'gtol': 1e-6})
             if _z.success and _z.fun < all_values.fun:
                 all_values = _z
