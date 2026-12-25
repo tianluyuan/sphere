@@ -1064,40 +1064,38 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     ...     assert fit8.log_likelihood(xs) >= max(truth.log_likelihood(xs), fit5.log_likelihood(xs))
     """
     lenxs = len(xs)
-    # method that generates the minus L to be minimized
+
+    # method that generates the minus L to be minimized, and its gradient
     # x = theta phi psi kappa beta eta alpha rho
-
     def minus_log_likelihood(x):
-        if np.any(np.isnan(x)):
-            return np.inf
-        if x[3] < 0 or x[4] < 0:
-            return np.inf
+        if np.any(np.isnan(x)) or x[3] < 0 or x[4] < 0:
+            return np.inf, np.zeros(len(x))
 
-        return -fb8(*x).log_likelihood(xs) / lenxs
-
-    def jac(x):
-        if np.any(np.isnan(x)):
-            return np.zeros(len(x))
-        if x[3] < 0 or x[4] < 0:
-            return np.zeros(len(x))
-        return -np.asarray(fb8(*x).grad_log_likelihood(xs)[:len(x)]) / lenxs
+        k = fb8(*x)
+        return -k.log_likelihood(xs) / lenxs, -np.asarray(k.grad_log_likelihood(xs)[:len(x)]) / lenxs
 
     def _minimize(x_start, bounds, **kwargs):
         # kappa, beta in units of their starting values, since they hardly move if much larger than the angles
         scale = np.ones(len(x_start))
         scale[3:5] = np.maximum(x_start[3:5], 1.)
-        res = minimize(lambda x: minus_log_likelihood(x * scale),
+
+        def scaled(x):
+            value, grad = minus_log_likelihood(x * scale)
+            return value, grad * scale
+
+        res = minimize(scaled,
                        x_start / scale,
-                       jac=lambda x: jac(x * scale) * scale,
+                       jac=True,
                        method="L-BFGS-B",
                        # those of kappa, beta are 0 or None and do not need scaling
                        bounds=bounds,
-                       callback=lambda x: callback(x * scale),
+                       callback=(lambda x: callback(x * scale)) if keep_values else None,
                        **kwargs)
         res.x = res.x * scale
         return res
 
     # callback for keeping track of the values
+    keep_values = verbose or return_intermediate_values
     intermediate_values = []
     def callback(x):
         kx = fb8(*x)
@@ -1124,12 +1122,12 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
              "fun": lambda x: x[3] - 2 * x[4]},)
     all_values = minimize(minus_log_likelihood,
                           x_start,
-                          jac=jac,
+                          jac=True,
                           method="SLSQP",
                           # jac has the wrong sign for d/dtheta outside [0, pi]
                           bounds=[(0, np.pi), (None, None), (None, None), (0, None), (0, None)],
                           constraints=cons,
-                          callback=callback,
+                          callback=callback if keep_values else None,
                           options={"disp": False, "ftol": 1e-09,
                                    "maxiter": 100})
 
