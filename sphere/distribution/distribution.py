@@ -817,9 +817,15 @@ class FB8Distribution:
     def log_likelihood(self, xs):
         """
         Returns the log likelihood for xs.
+
+        >>> f = fb8(1, 2, 0.5, 50, 10)
+        >>> xs = f.rvs(10, 1)
+        >>> print(np.isclose(f.log_likelihood(xs), np.sum([f.log_likelihood(x) for x in xs])),
+        ...       np.allclose(f.grad_log_likelihood(xs), np.sum([f.grad_log_likelihood(x) for x in xs], axis=0)))
+        True True
         """
         retval = self.log_pdf(xs)
-        return sum(retval, len(np.shape(retval)) - 1)
+        return np.sum(retval, axis=-1)
 
     def grad_log_likelihood(self, xs):
         """
@@ -842,7 +848,7 @@ class FB8Distribution:
         ...         print(x, check_grad(func_llh, grad_llh, x, xs))
         """
         gradval = self._grad_log_pdf(xs)
-        return [sum(_, len(np.shape(_)) - 1) for _ in gradval]
+        return [np.sum(_, axis=-1) for _ in gradval]
 
     def _rvs_helper(self):
         num_samples = 10000
