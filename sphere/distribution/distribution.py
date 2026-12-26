@@ -85,7 +85,30 @@ def fb83(A, B, eta=1., nu=None):
     A may have not have length zero but may be arbitrarily close to zero
     B may have length zero however. If so, then an arbitrary value for gamma2
     (orthogonal to gamma1) is chosen
+
+    If B is a symmetric 3x3 matrix instead, A may be any vector and the density is
+    proportional to exp(A.x + x.B.x). Then eta and nu are inferred, with eta >= 0 if possible.
+
+    >>> k = fb8(1, 2, 0.5, 20, 30, 0.4, 0.5, 0.3)
+    >>> g = k.kappa * k.Gamma.dot(k.nu)
+    >>> M = k.beta * (np.outer(k.gamma2, k.gamma2) - k.eta * np.outer(k.gamma3, k.gamma3))
+    >>> fb83(g, M)
+    fb8(1.00, 2.00, 0.50, 20.00, 30.00, 0.40, 0.50, 0.30)
+    >>> # a column vector is not a matrix
+    >>> fb83(k.kappa * k.gamma1, k.beta * k.gamma2[:, None])
+    fb8(1.00, 2.00, 0.50, 20.00, 30.00, 1.00, 0.00, 0.00)
     """
+    if np.shape(B) == (3, 3):
+        assert eta == 1. and nu is None, 'eta and nu are inferred from A and B'
+        ls, Gamma = np.linalg.eigh(B)
+        # such that eta >= 0 if possible
+        order = [1, 2, 0] if ls[2] - ls[1] >= ls[1] - ls[0] else [0, 2, 1]
+        ls, Gamma = ls[order], Gamma[:, order]
+        Gamma[:, :2] *= np.where(np.dot(A, Gamma[:, :2]) < 0, -1, 1)
+        Gamma[:, 2] = np.cross(Gamma[:, 0], Gamma[:, 1])
+        # not 0 since it is divided by
+        kappa, beta = max(norm(A), 1e-300), max(ls[1] - ls[0], 1e-300)
+        return FB8Distribution(*Gamma.T, kappa, beta, (ls[0] - ls[2]) / beta, np.dot(A, Gamma) / kappa)
     kappa = norm(A)
     beta = norm(B)
     gamma1 = A / kappa
@@ -243,7 +266,11 @@ class FB8Distribution:
 
     @staticmethod
     def gamma1_to_spherical_coordinates(gamma1):
-        theta = np.arccos(gamma1[..., 0])
+        """
+        >>> print(np.isclose(fb8(0, 0, 0, 1, 1, 1, 1e-9, 0.5).alpha, 1e-9, atol=0))
+        True
+        """
+        theta = np.arctan2(np.hypot(gamma1[..., 1], gamma1[..., 2]), gamma1[..., 0])
         phi = np.arctan2(gamma1[..., 2], gamma1[..., 1])
         return theta, phi
 
@@ -676,7 +703,7 @@ class FB8Distribution:
         ...                  np.linspace(0, np.pi/3, 3)):
         ...    lnorm = fb8(*x).log_normalize()
         ...    lnnorm = np.log(fb8(*x)._nnormalize())
-        ...    if np.abs(lnorm-lnnorm)/lnorm > 0.1:
+        ...    if not np.isclose(lnorm, lnnorm, rtol=0, atol=1e-4):
         ...        print(fb8(*x), round(lnorm, 5), round(lnnorm, 5))
         >>> print('Peaked FB8:', round(float(fb8(0, 0, 0, 1000, 100, 0.5, 0.5, 0.3).log_normalize()), 6))
         Peaked FB8: 1018.768817
@@ -817,9 +844,15 @@ class FB8Distribution:
     def log_likelihood(self, xs):
         """
         Returns the log likelihood for xs.
+
+        >>> f = fb8(1, 2, 0.5, 50, 10)
+        >>> xs = f.rvs(10, 1)
+        >>> print(np.isclose(f.log_likelihood(xs), np.sum([f.log_likelihood(x) for x in xs])),
+        ...       np.allclose(f.grad_log_likelihood(xs), np.sum([f.grad_log_likelihood(x) for x in xs], axis=0)))
+        True True
         """
         retval = self.log_pdf(xs)
-        return sum(retval, len(np.shape(retval)) - 1)
+        return np.sum(retval, axis=-1)
 
     def grad_log_likelihood(self, xs):
         """
@@ -842,7 +875,7 @@ class FB8Distribution:
         ...         print(x, check_grad(func_llh, grad_llh, x, xs))
         """
         gradval = self._grad_log_pdf(xs)
-        return [sum(_, len(np.shape(_)) - 1) for _ in gradval]
+        return [np.sum(_, axis=-1) for _ in gradval]
 
     def _rvs_helper(self):
         num_samples = 10000
@@ -978,7 +1011,8 @@ def kent_me(xs):
     # dispersion (or covariance) matrix around origin
     S = np.average(xs.reshape((lenxs, 3, 1)) * xs.reshape((lenxs, 1, 3)), 0)
     # has unit length and is in the same direction and parallel to xbar
-    gamma1 = xbar / norm(xbar)
+    # or any direction if the samples cancel out
+    gamma1 = xbar / norm(xbar) if np.any(xbar) else np.array([1., 0., 0.])
     theta, phi = FB8Distribution.gamma1_to_spherical_coordinates(gamma1)
 
     H = FB8Distribution.create_matrix_H(theta, phi)
@@ -1029,8 +1063,7 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     Generates a FB8Distribution fitted to xs using maximum likelihood estimation
     For a first approximation kent_me() is used. The function
     -k.log_likelihood(xs)/len(xs) (where k is an instance of FB8Distribution) is
-    minimized. If fb5_only=False, sequentially fit a Kent, FB6 and then FB8
-    distribution. Gradients are used for the FB6 and FB8 fits.
+    minimized. If fb5_only=True, only a Kent distribution is fitted.
 
     Input:
       - xs: values on the sphere to be fitted by MLE, ordering is (z, x, y)
@@ -1056,42 +1089,41 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     ...     xs = truth.rvs(1000, 2)
     ...     fit5, fit8 = fb8_mle(xs, fb5_only=True), fb8_mle(xs)
     ...     assert fit8.log_likelihood(xs) >= max(truth.log_likelihood(xs), fit5.log_likelihood(xs))
+    >>> # a ring that needs the FB8, peaked data, and data for which the FB5 is a vMF
+    >>> for x in [(1, 2, 0.5, 20, 100, -0.8, 1.2, 1), (1, 2, 0.5, 1e3, 400), (1, 2, 0.5, 50, 0)]:
+    ...     xs = fb8(*x).rvs(300, 2)
+    ...     k = fb8_mle(xs, warning=sys.stdout)
+    ...     params = np.array([k.theta, k.phi, k.psi, k.kappa, k.beta, k.eta, k.alpha, k.rho])
+    ...     # at the maximum small changes of any parameter do not help
+    ...     change = 1e-2 / np.sqrt(k.kappa + k.beta) * np.concatenate([np.eye(8), -np.eye(8)])
+    ...     print(bool(np.all(np.isfinite(params))),
+    ...           max(fb8(*_).log_likelihood(xs) for _ in params + change if abs(_[5]) <= 1) < k.log_likelihood(xs) + 1e-6)
+    True True
+    True True
+    True True
+    >>> # squares around an axis, for which kent_me gives beta = 0
+    >>> xs = np.array([(x, *_) for x in (0.8, 0.6, 0, -0.6) for _ in np.sqrt(1 - x**2) * np.array([(1, 0), (0, 1), (-1, 0), (0, -1)])])
+    >>> print(np.isclose(kent_me(xs).beta, 0),
+    ...       fb8_mle(xs, warning=sys.stdout).log_likelihood(xs) > fb8_mle(xs, fb5_only=True).log_likelihood(xs))
+    True True
+    >>> # the corners of a cube cancel out, and the best fit is uniform
+    >>> xs = np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).reshape(3, 8).T / np.sqrt(3)
+    >>> print(np.allclose(np.average(xs, 0), 0), np.allclose(fb8_mle(xs, warning=sys.stdout).pdf(xs), 1 / (4 * np.pi)))
+    True True
     """
     lenxs = len(xs)
-    # method that generates the minus L to be minimized
+
+    # method that generates the minus L to be minimized, and its gradient
     # x = theta phi psi kappa beta eta alpha rho
-
     def minus_log_likelihood(x):
-        if np.any(np.isnan(x)):
-            return np.inf
-        if x[3] < 0 or x[4] < 0:
-            return np.inf
+        if np.any(np.isnan(x)) or x[3] < 0 or x[4] < 0:
+            return np.inf, np.zeros(len(x))
 
-        return -fb8(*x).log_likelihood(xs) / lenxs
-
-    def jac(x):
-        if np.any(np.isnan(x)):
-            return np.zeros(len(x))
-        if x[3] < 0 or x[4] < 0:
-            return np.zeros(len(x))
-        return -np.asarray(fb8(*x).grad_log_likelihood(xs)[:len(x)]) / lenxs
-
-    def _minimize(x_start, bounds, **kwargs):
-        # kappa, beta in units of their starting values, since they hardly move if much larger than the angles
-        scale = np.ones(len(x_start))
-        scale[3:5] = np.maximum(x_start[3:5], 1.)
-        res = minimize(lambda x: minus_log_likelihood(x * scale),
-                       x_start / scale,
-                       jac=lambda x: jac(x * scale) * scale,
-                       method="L-BFGS-B",
-                       # those of kappa, beta are 0 or None and do not need scaling
-                       bounds=bounds,
-                       callback=lambda x: callback(x * scale),
-                       **kwargs)
-        res.x = res.x * scale
-        return res
+        k = fb8(*x)
+        return -k.log_likelihood(xs) / lenxs, -np.asarray(k.grad_log_likelihood(xs)[:len(x)]) / lenxs
 
     # callback for keeping track of the values
+    keep_values = verbose or return_intermediate_values
     intermediate_values = []
     def callback(x):
         kx = fb8(*x)
@@ -1107,80 +1139,67 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
 
     # here the mle is done
     x_start = np.array([theta, phi, psi, kappa, beta])
-    y_start = np.array([theta, phi, psi, beta, kappa, -0.99])
 
-    # First try a FB5 fit
-    # constrain kappa, beta >= 0 and 2*beta <= kappa for FB5 (Kent 1982)
     if verbose:
         __fb8_mle_output1(fb8(*x_start), callback)
-    # kappa, beta >= 0 are bounds since SLSQP can slightly violate constraints
-    cons = ({"type": "ineq",
-             "fun": lambda x: x[3] - 2 * x[4]},)
-    all_values = minimize(minus_log_likelihood,
-                          x_start,
-                          jac=jac,
-                          method="SLSQP",
-                          # jac has the wrong sign for d/dtheta outside [0, pi]
-                          bounds=[(0, np.pi), (None, None), (None, None), (0, None), (0, None)],
-                          constraints=cons,
-                          callback=callback,
-                          options={"disp": False, "ftol": 1e-09,
-                                   "maxiter": 100})
+    if fb5_only:
+        # constrain kappa, beta >= 0 and 2*beta <= kappa for FB5 (Kent 1982)
+        # kappa, beta >= 0 are bounds since SLSQP can slightly violate constraints
+        cons = ({"type": "ineq",
+                 "fun": lambda x: x[3] - 2 * x[4]},)
+        all_values = minimize(minus_log_likelihood,
+                              x_start,
+                              jac=True,
+                              method="SLSQP",
+                              # jac has the wrong sign for d/dtheta outside [0, pi]
+                              bounds=[(0, np.pi), (None, None), (None, None), (0, None), (0, None)],
+                              constraints=cons,
+                              callback=callback if keep_values else None,
+                              options={"disp": False, "ftol": 1e-09,
+                                       "maxiter": 100})
+    else:
+        # -ln(L) is convex in the coefficients of these features of x, so that there is a single minimum
+        x = np.transpose(xs)
+        features = np.array([*x, x[1]**2 - x[0]**2, x[2]**2 - x[0]**2, x[0] * x[1], x[0] * x[2], x[1] * x[2]])
+        average = np.average(features, 1)
+        # scale the features to have unit covariance, smaller eigenvalues amplify rounding errors
+        ls, axes = np.linalg.eigh(np.cov(features))
+        scale = (axes / np.sqrt(np.maximum(ls, 1e-9 * ls[-1]))).T
 
-    if not fb5_only:
-        # Then try a FB6 fit with seed: eta = -0.99
-        # note eta=-1 with 2*beta >= kappa is the small-circle distribution (Bingham-Mardia 1978)
-        if verbose:
-            __fb8_mle_output1(fb8(*y_start), callback)
-        ### constraint for SLSQP ###
-        # cons = ({"type": "ineq", # kappa >= 0
-        #          "fun": lambda x: x[3]},
-        #         {"type": "ineq", # beta >= 0
-        #          "fun": lambda x: x[4]},
-        #         {"type": "ineq", # -1 <= eta <=1
-        #          "fun": lambda x: 1 - np.abs(x[5])})
-        #         # {"type": "ineq",
-        #         #  "fun": lambda x: -x[3] + 2 * x[4]})
-        lb = [0., -np.pi, -np.pi, 0, 0, -1, 0.01, -np.pi]
-        ub = [np.pi, np.pi, np.pi, None, None, 1, np.pi, np.pi]
-        _y = _minimize(y_start, list(zip(lb[:6], ub[:6])))
+        def to_fb8(p):
+            """ FB8 with a density proportional to exp(p.features) """
+            _ = p.dot(scale)
+            M = np.diag([-_[3] - _[4], _[3], _[4]])
+            M[[0, 0, 1], [1, 2, 2]] = M[[1, 2, 2], [0, 0, 1]] = _[5:] / 2
+            return fb83(_[:3], M)
 
-        # Choose better of FB5 vs FB6 as another seed for FB8
-        # Last three parameters determine if FB5, FB6, or FB8
-        z_starts = [np.array([np.abs(theta - np.pi / 2), phi, psi, beta, kappa, -0.9, np.pi / 4, 0.]),]
-        if _y.success and _y.fun < all_values.fun:
-            all_values = _y
-            z_starts.append(np.concatenate((_y.x, [0.2, 0.])))
-        else:
-            z_starts.append(np.concatenate((all_values.x, [0.9, 0.2, 0.])))
+        def to_params(p):
+            k = to_fb8(p)
+            return np.array([k.theta, k.phi, k.psi, k.kappa, k.beta, k.eta, k.alpha, k.rho])
 
-        # for ring-like data gamma1 is the axis of the ring, along which the data vary the least
-        variances, axes = np.linalg.eigh(np.dot(np.transpose(xs), xs) / lenxs)
-        axis = axes[:, 0]
-        # direction of the mean within the plane of the ring, arbitrary if the mean is along the axis
-        angle = np.arctan2(np.dot(k_me.gamma1, axes[:, 2]), np.dot(k_me.gamma1, axes[:, 1]))
-        gamma2 = np.cos(angle) * axes[:, 1] + np.sin(angle) * axes[:, 2]
-        k_start = max(kappa / 2, 1.)
-        # the variance along the axis of a narrow ring is 1 / (2 * beta)
-        for gamma1, b_start in ((axis, 0.5 / max(variances[0], 1e-9)), (-axis, k_start)):
-            angles = FB8Distribution.gammas_to_spherical_coordinates(gamma1, gamma2)
-            z_starts.append(np.array([*angles, k_start, b_start, -0.9, 1., 0.]))
+        def value_and_grad(p):
+            k = to_fb8(p)
+            _, E_x, E_x2 = k._integrate()
+            # off-diagonal terms from the invariance of the integral under rotations of x
+            g, ls = k.kappa * k.nu, k.beta * np.array([0, 1, -k.eta])
+            E_xx = np.diag(E_x2) + (np.outer(g, E_x) - np.outer(E_x, g)) / (2 * (ls - ls[:, None]) + np.eye(3))
+            E_x, E_xx = k.Gamma.dot(E_x), MMul(k.Gamma, MMul(E_xx, k.Gamma.T))
+            expectation = np.array([*E_x, E_xx[1, 1] - E_xx[0, 0], E_xx[2, 2] - E_xx[0, 0],
+                                    E_xx[0, 1], E_xx[0, 2], E_xx[1, 2]])
+            return -k.log_likelihood(xs) / lenxs, scale.dot(expectation - average)
 
-        for z_start in z_starts:
-            if verbose:
-                __fb8_mle_output1(fb8(*z_start), callback)
-            # _z = basinhopping(minus_log_likelihood,
-            #                   z_start,
-            #                   niter=10,
-            #                   niter_success=3,
-            #                   minimizer_kwargs= dict(
-            #                       method="L-BFGS-B",
-            #                       callback=callback,
-            #                       options={"disp": False,
-            #                                "maxiter": 100})).lowest_optimization_result
-            _z = _minimize(z_start, list(zip(lb, ub)), options={'ftol': 1e-10, 'gtol': 1e-6})
-            if _z.success and _z.fun < all_values.fun:
-                all_values = _z
+        # traceless, since adding a constant to the diagonal does not change the density
+        # beta > 0, since the off-diagonal terms are 0 / 0 if ls are equal
+        M = max(beta, 1e-6 * kappa) * (np.outer(k_me.gamma2, k_me.gamma2) - np.outer(k_me.gamma3, k_me.gamma3))
+        p_start = np.array([*k_me.kappa * k_me.gamma1, M[1, 1], M[2, 2], 2 * M[0, 1], 2 * M[0, 2], 2 * M[1, 2]])
+        p_start = np.linalg.solve(scale.T, p_start)
+        all_values = minimize(value_and_grad,
+                              p_start,
+                              jac=True,
+                              method="SLSQP",
+                              callback=(lambda p: callback(to_params(p))) if keep_values else None,
+                              options={"ftol": 1e-12, "maxiter": 3000})
+        all_values.x = to_params(all_values.x)
     if not all_values.success:
         warning_message = all_values.message
         if warning == "warn":
