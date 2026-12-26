@@ -703,7 +703,7 @@ class FB8Distribution:
         ...                  np.linspace(0, np.pi/3, 3)):
         ...    lnorm = fb8(*x).log_normalize()
         ...    lnnorm = np.log(fb8(*x)._nnormalize())
-        ...    if np.abs(lnorm-lnnorm)/lnorm > 0.1:
+        ...    if not np.isclose(lnorm, lnnorm, rtol=0, atol=1e-4):
         ...        print(fb8(*x), round(lnorm, 5), round(lnnorm, 5))
         >>> print('Peaked FB8:', round(float(fb8(0, 0, 0, 1000, 100, 0.5, 0.5, 0.3).log_normalize()), 6))
         Peaked FB8: 1018.768817
