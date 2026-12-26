@@ -1089,6 +1089,11 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     ...     xs = truth.rvs(1000, 2)
     ...     fit5, fit8 = fb8_mle(xs, fb5_only=True), fb8_mle(xs)
     ...     assert fit8.log_likelihood(xs) >= max(truth.log_likelihood(xs), fit5.log_likelihood(xs))
+    >>> # the gradient vanishes at the maximum of a peaked FB5
+    >>> xs = fb8(1, 2, 0.5, 1e3, 400).rvs(1000, 4)
+    >>> k = fb8_mle(xs, fb5_only=True)
+    >>> print(np.allclose(k.kappa * np.array(k.grad_log_likelihood(xs)[3:5]), 0, atol=0.5))
+    True
     >>> # a ring that needs the FB8, peaked data, and data for which the FB5 is a vMF
     >>> for x in [(1, 2, 0.5, 20, 100, -0.8, 1.2, 1), (1, 2, 0.5, 1e3, 400), (1, 2, 0.5, 50, 0)]:
     ...     xs = fb8(*x).rvs(300, 2)
@@ -1112,15 +1117,6 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     True True
     """
     lenxs = len(xs)
-
-    # method that generates the minus L to be minimized, and its gradient
-    # x = theta phi psi kappa beta eta alpha rho
-    def minus_log_likelihood(x):
-        if np.any(np.isnan(x)) or x[3] < 0 or x[4] < 0:
-            return np.inf, np.zeros(len(x))
-
-        k = fb8(*x)
-        return -k.log_likelihood(xs) / lenxs, -np.asarray(k.grad_log_likelihood(xs)[:len(x)]) / lenxs
 
     # callback for keeping track of the values
     keep_values = verbose or return_intermediate_values
@@ -1147,16 +1143,30 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
         # kappa, beta >= 0 are bounds since SLSQP can slightly violate constraints
         cons = ({"type": "ineq",
                  "fun": lambda x: x[3] - 2 * x[4]},)
+        # units in which the parameters vary about equally, 1 / sqrt(kappa) is the width of the data
+        unit = max(kappa, 1.)
+        scale = np.array([1 / np.sqrt(unit), 1 / np.sqrt(unit), 1., unit, unit])
+
+        # method that generates the minus L to be minimized, and its gradient
+        # x * scale = theta phi psi kappa beta
+        def minus_log_likelihood(x):
+            if np.any(np.isnan(x)) or x[3] < 0 or x[4] < 0:
+                return np.inf, np.zeros(len(x))
+
+            k = fb8(*x * scale)
+            return -k.log_likelihood(xs) / lenxs, -np.asarray(k.grad_log_likelihood(xs)[:len(x)]) * scale / lenxs
+
         all_values = minimize(minus_log_likelihood,
-                              x_start,
+                              x_start / scale,
                               jac=True,
                               method="SLSQP",
                               # jac has the wrong sign for d/dtheta outside [0, pi]
-                              bounds=[(0, np.pi), (None, None), (None, None), (0, None), (0, None)],
+                              bounds=[(0, np.pi / scale[0]), (None, None), (None, None), (0, None), (0, None)],
                               constraints=cons,
-                              callback=callback if keep_values else None,
+                              callback=(lambda x: callback(x * scale)) if keep_values else None,
                               options={"disp": False, "ftol": 1e-09,
                                        "maxiter": 100})
+        all_values.x = all_values.x * scale
     else:
         # -ln(L) is convex in the coefficients of these features of x, so that there is a single minimum
         x = np.transpose(xs)
