@@ -1199,9 +1199,6 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
                               method="SLSQP",
                               callback=(lambda p: callback(to_params(p))) if keep_values else None,
                               options={"ftol": 1e-12, "maxiter": 3000})
-        # SLSQP can end up worse than its start due to rounding
-        if not all_values.fun <= value_and_grad(p_start)[0]:
-            all_values.update(x=p_start, success=False, message="The FB8 fit is worse than its start, which is returned")
         all_values.x = to_params(all_values.x)
     if not all_values.success:
         warning_message = all_values.message
