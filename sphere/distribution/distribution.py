@@ -267,7 +267,6 @@ class FB8Distribution:
         >>> print(fb8(0, 0, 0, 1, 1, 1, 1e-9, 0.5).alpha)
         1e-09
         """
-        # arccos is imprecise for small angles
         theta = np.arctan2(np.hypot(gamma1[..., 1], gamma1[..., 2]), gamma1[..., 0])
         phi = np.arctan2(gamma1[..., 2], gamma1[..., 1])
         return theta, phi
@@ -1009,7 +1008,8 @@ def kent_me(xs):
     # dispersion (or covariance) matrix around origin
     S = np.average(xs.reshape((lenxs, 3, 1)) * xs.reshape((lenxs, 1, 3)), 0)
     # has unit length and is in the same direction and parallel to xbar
-    gamma1 = xbar / norm(xbar)
+    # or any direction if the samples cancel out
+    gamma1 = xbar / norm(xbar) if np.any(xbar) else np.array([1., 0., 0.])
     theta, phi = FB8Distribution.gamma1_to_spherical_coordinates(gamma1)
 
     H = FB8Distribution.create_matrix_H(theta, phi)
@@ -1102,6 +1102,10 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     >>> xs = np.array([(x, *_) for x in (0.8, 0.6, 0, -0.6) for _ in np.sqrt(1 - x**2) * np.array([(1, 0), (0, 1), (-1, 0), (0, -1)])])
     >>> print(kent_me(xs).beta, fb8_mle(xs, warning=sys.stdout).log_likelihood(xs) > fb8_mle(xs, fb5_only=True).log_likelihood(xs))
     0.0 True
+    >>> # the corners of a cube cancel out, and the best fit is uniform
+    >>> xs = np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).reshape(3, 8).T / np.sqrt(3)
+    >>> print(np.average(xs, 0), np.allclose(fb8_mle(xs, warning=sys.stdout).pdf(xs), 1 / (4 * np.pi)))
+    [0. 0. 0.] True
     """
     lenxs = len(xs)
 
