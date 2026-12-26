@@ -1,3 +1,13 @@
+Unreleased
+-----------------
+`fb8_mle` now fits in terms of `g` and `M`, where the density is proportional to `exp(g.x + x.M.x)`. This ensures the negative log likelihood is convex, so there are no local optima. A single fit that starts from `kent_me` replaces the previous sequence of FB5, FB6 and FB8 fits. For simulated datasets of 1000 points it takes a few ms instead of about half a second; previously 20% of the fits ended up with log-likelihood 0.1 or more below the optimum. For extremely peaked data, `kappa` of about 1e5 and above, rounding errors can still stop the fit slightly early.
+
+`fb83` now also accepts `g` and `M`, with a symmetric 3x3 matrix as its second argument.
+
+Fix the calculation of theta and alpha from vectors, which rounded angles below about 1e-8 to 0 or 1.5e-8. This only matters for extremely peaked distributions.
+
+Fix an `AssertionError` in `kent_me` and `fb8_mle` for data with a mean of exactly zero, e.g. the corners of a cube.
+
 23 Dec 2026 v1.3.1
 -----------------
 Fix a loss of precision of the original series, `FB8Distribution._normalize`, for certain parameter regions with `eta > 0`. The alternating series can be avoided by substituting `x3**2 = 1 - x1**2 - x2**2` and swapping `x1` and `x3`. This does not affect `normalize` or `log_normalize`, which now use the contour integral.
