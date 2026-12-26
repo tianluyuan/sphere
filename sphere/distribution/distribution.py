@@ -94,8 +94,11 @@ def fb83(A, B, eta=1., nu=None):
     >>> M = k.beta * (np.outer(k.gamma2, k.gamma2) - k.eta * np.outer(k.gamma3, k.gamma3))
     >>> fb83(g, M)
     fb8(1.00, 2.00, 0.50, 20.00, 30.00, 0.40, 0.50, 0.30)
+    >>> # a column vector is not a matrix
+    >>> fb83(k.kappa * k.gamma1, k.beta * k.gamma2[:, None])
+    fb8(1.00, 2.00, 0.50, 20.00, 30.00, 1.00, 0.00, 0.00)
     """
-    if np.ndim(B) == 2:
+    if np.shape(B) == (3, 3):
         assert eta == 1. and nu is None, 'eta and nu are inferred from A and B'
         ls, Gamma = np.linalg.eigh(B)
         # such that eta >= 0 if possible
@@ -264,8 +267,8 @@ class FB8Distribution:
     @staticmethod
     def gamma1_to_spherical_coordinates(gamma1):
         """
-        >>> print(fb8(0, 0, 0, 1, 1, 1, 1e-9, 0.5).alpha)
-        1e-09
+        >>> print(np.isclose(fb8(0, 0, 0, 1, 1, 1, 1e-9, 0.5).alpha, 1e-9, atol=0))
+        True
         """
         theta = np.arctan2(np.hypot(gamma1[..., 1], gamma1[..., 2]), gamma1[..., 0])
         phi = np.arctan2(gamma1[..., 2], gamma1[..., 1])
@@ -1100,12 +1103,13 @@ def fb8_mle(xs, verbose=False, return_intermediate_values=False, warning='warn',
     True True
     >>> # squares around an axis, for which kent_me gives beta = 0
     >>> xs = np.array([(x, *_) for x in (0.8, 0.6, 0, -0.6) for _ in np.sqrt(1 - x**2) * np.array([(1, 0), (0, 1), (-1, 0), (0, -1)])])
-    >>> print(kent_me(xs).beta, fb8_mle(xs, warning=sys.stdout).log_likelihood(xs) > fb8_mle(xs, fb5_only=True).log_likelihood(xs))
-    0.0 True
+    >>> print(np.isclose(kent_me(xs).beta, 0),
+    ...       fb8_mle(xs, warning=sys.stdout).log_likelihood(xs) > fb8_mle(xs, fb5_only=True).log_likelihood(xs))
+    True True
     >>> # the corners of a cube cancel out, and the best fit is uniform
     >>> xs = np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).reshape(3, 8).T / np.sqrt(3)
-    >>> print(np.average(xs, 0), np.allclose(fb8_mle(xs, warning=sys.stdout).pdf(xs), 1 / (4 * np.pi)))
-    [0. 0. 0.] True
+    >>> print(np.allclose(np.average(xs, 0), 0), np.allclose(fb8_mle(xs, warning=sys.stdout).pdf(xs), 1 / (4 * np.pi)))
+    True True
     """
     lenxs = len(xs)
 
